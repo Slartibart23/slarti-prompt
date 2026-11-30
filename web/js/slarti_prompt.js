@@ -1,15 +1,24 @@
 import { app } from "../../scripts/app.js";
 
-const NODE_TYPE = "SlartiPrompt";
-const DYNAMIC_COMBOS = ["inserts_before", "inserts_middle", "inserts_after"];
-const NEW_NODE_DEFAULTS = { inserts_middle: "1" };
+const NODE_TYPE = "SlartiMultiplePrompt";
+// The parts dropdown and the per-gap dropdowns (parts.gap_1, parts.gap_2, ...).
+const DYNAMIC_COMBO = /^parts(\.gap_\d+)?$/;
+const NEW_NODE_DEFAULTS = { parts: "1" };
 const CONTROL_PROP = "seed_control_when_on";
 
 const findWidget = (node, name) => node.widgets?.find((w) => w.name === name);
 
 // Tint layered over the theme's input background, so it works in dark and light themes.
 const INSERT_TINT = "rgba(70, 130, 180, 0.30)";
-const INSERT_FIELD = /\.(before|middle|after)_\d+$/;
+// Insert fields: insert_top, insert_bottom and the extra inserts g<gap>_<k>.
+const INSERT_FIELD = /\.(insert_(top|bottom)|g\d+_\d+)$/;
+const PART_FIELD = /\.part_\d+$/;
+// Part fields are generous; a connected insert collapses to 0 and is hidden.
+const PART_HEIGHT = 110;
+const INSERT_HEIGHT = 36;
+// The frontend adds 4 px spacing to each widget slot, so a field of height h needs a reserved height of h + 16.
+const DOM_LAYOUT_EXTRA = 16;
+const reservedHeight = (h) => (h > 0 ? h + DOM_LAYOUT_EXTRA : 0);
 
 function colorInserts(node) {
     for (const w of node.widgets ?? []) {
@@ -19,6 +28,61 @@ function colorInserts(node) {
         el.__slartiTinted = true;
         el.style.backgroundImage = `linear-gradient(${INSERT_TINT}, ${INSERT_TINT})`;
     }
+}
+
+function linkedNames(node) {
+    const names = new Set();
+    for (const input of node.inputs ?? []) {
+        if (input?.link != null && input.widget?.name) names.add(input.widget.name);
+    }
+    return names;
+}
+
+// Sizes the text fields: parts get PART_HEIGHT, inserts INSERT_HEIGHT, and an
+// insert that is fed from a link collapses to 0 and is hidden.
+function sizeFields(node) {
+    const linked = linkedNames(node);
+    let changed = false;
+    for (const w of node.widgets ?? []) {
+        const name = w?.name ?? "";
+        const isInsert = INSERT_FIELD.test(name);
+        if (!isInsert && !PART_FIELD.test(name)) continue;
+        const hide = isInsert && linked.has(name);
+        const height = hide ? 0 : isInsert ? INSERT_HEIGHT : PART_HEIGHT;
+        if (w.__slartiHeight !== height) changed = true;
+        w.__slartiHeight = height;
+        if (!w.__slartiSized) {
+            w.__slartiSized = true;
+            const widget = w;
+            // The frontend draws a DOM widget's frame 20 px smaller than its slot (10 px inset top and
+            // bottom), so the slot must be the field height + 20. computeSize takes precedence over
+            // computeLayoutSize when the frontend arranges widgets, so both return the reserved height.
+            const reserved = () => reservedHeight(widget.__slartiHeight);
+            widget.computeLayoutSize = () => ({ minHeight: reserved(), maxHeight: reserved(), minWidth: 0 });
+            widget.computeSize = (width) => [width, reserved()];
+        }
+        const el = w.element ?? w.inputEl;
+        if (el?.style) {
+            el.style.display = hide ? "none" : "";
+            // Padding and the theme's min-height must not make the field taller than the layout reserves.
+            el.style.boxSizing = "border-box";
+            el.style.minHeight = `${height}px`;
+            el.style.height = `${height}px`;
+            // Show a plain label instead of the widget name (which contains numbers and "parts.").
+            el.placeholder = isInsert ? "Insert" : "Part";
+        }
+    }
+    if (changed) {
+        const size = node.computeSize?.();
+        if (size) node.setSize([node.size[0], size[1]]);
+        node.setDirtyCanvas?.(true, true);
+    }
+}
+
+function refreshFields(node) {
+    hookCombos(node);
+    colorInserts(node);
+    sizeFields(node);
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +127,12 @@ function findValueDescriptor(obj) {
     return null;
 }
 
+function hookCombos(node) {
+    for (const w of node.widgets ?? []) {
+        if (DYNAMIC_COMBO.test(w?.name ?? "")) hookInsertCombo(node, w);
+    }
+}
+
 function hookInsertCombo(node, combo) {
     if (!combo || combo.__slartiHooked) return;
     const desc = findValueDescriptor(combo);
@@ -77,17 +147,17 @@ function hookInsertCombo(node, combo) {
         set(v) {
             if (app.configuringGraph) {
                 desc.set.call(this, v);
-                setTimeout(() => colorInserts(node), 0);
+                setTimeout(() => refreshFields(node), 0);
                 return;
             }
             remember(node);
             const known = new Set(node.widgets ?? []);
             desc.set.call(this, v);
             recall(node, known);
-            colorInserts(node);
+            refreshFields(node);
             setTimeout(() => {
                 recall(node, known);
-                colorInserts(node);
+                refreshFields(node);
                 node.setDirtyCanvas?.(true, true);
             }, 0);
         },
@@ -151,12 +221,68 @@ function hookWildcardToggle(node) {
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// 3) slarti-lora-text: the Bypass switch recolours the node like ComfyUI's
+//    standard bypass colour. The text, model and CLIP pass through in Python.
+// ---------------------------------------------------------------------------
+
+const LORA_NODE_TYPE = "SlartiLoraText";
+const BYPASS_BGCOLOR = "#FF00FF"; // ComfyUI's NODE_BYPASS_BGCOLOR
+
+function applyLoraBypass(node) {
+    const sw = findWidget(node, "active");
+    if (!sw) return;
+    if (sw.value === false) {
+        if (!node.__slartiSavedBg) node.__slartiSavedBg = { bgcolor: node.bgcolor };
+        node.bgcolor = BYPASS_BGCOLOR;
+    } else if (node.__slartiSavedBg) {
+        node.bgcolor = node.__slartiSavedBg.bgcolor;
+        node.__slartiSavedBg = null;
+    }
+    node.setDirtyCanvas?.(true, true);
+}
+
+function hookBypassSwitch(node) {
+    const sw = findWidget(node, "active");
+    if (!sw || sw.__slartiHooked) return;
+    sw.__slartiHooked = true;
+    const orig = sw.callback;
+    sw.callback = function (...args) {
+        const r = orig?.apply(this, args);
+        applyLoraBypass(node);
+        return r;
+    };
+}
+
 app.registerExtension({
-    name: "slarti.prompt",
+    name: "slarti.lora_text",
+    nodeCreated(node) {
+        if (node?.comfyClass !== LORA_NODE_TYPE) return;
+
+        hookBypassSwitch(node);
+
+        const onConfigure = node.onConfigure;
+        node.onConfigure = function (...args) {
+            const r = onConfigure?.apply(this, args);
+            setTimeout(() => applyLoraBypass(node), 0);
+            return r;
+        };
+
+        setTimeout(() => {
+            const text = findWidget(node, "text_add");
+            const el = text?.element ?? text?.inputEl;
+            if (el) el.placeholder = "Add text";
+            applyLoraBypass(node);
+        }, 0);
+    },
+});
+
+app.registerExtension({
+    name: "slarti.multiple_prompt",
     nodeCreated(node) {
         if (node?.comfyClass !== NODE_TYPE) return;
 
-        for (const name of DYNAMIC_COMBOS) hookInsertCombo(node, findWidget(node, name));
+        hookCombos(node);
         hookWildcardToggle(node);
 
         if (!app.configuringGraph) {
@@ -171,13 +297,20 @@ app.registerExtension({
             const r = onConfigure?.apply(this, args);
             setTimeout(() => {
                 applyWildcardState(node);
-                colorInserts(node);
+                refreshFields(node);
             }, 0);
             return r;
         };
         setTimeout(() => {
             applyWildcardState(node);
-            colorInserts(node);
+            refreshFields(node);
         }, 0);
+
+        const onConnectionsChange = node.onConnectionsChange;
+        node.onConnectionsChange = function (...args) {
+            const r = onConnectionsChange?.apply(this, args);
+            setTimeout(() => refreshFields(node), 0);
+            return r;
+        };
     },
 });

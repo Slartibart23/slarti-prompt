@@ -1,7 +1,7 @@
 [project]
 name = "slarti-prompt"
-description = "Prompt builder node: part_1 and part_2 with up to 10 inserts before, between and after them, joined into one STRING. Built-in {a|b|c} choices and __name__ wildcard files stored in the ComfyUI user folder."
-version = "1.0.0"
+description = "ComfyUI nodes: slarti-multiple-prompt (parts with inserts, {a|b|c} choices and __name__ wildcard files), slarti-prompt (a plain text field) and slarti-lora-text (LoRA on MODEL and CLIP with text and a Bypass switch)."
+version = "1.1.0"
 license = { file = "LICENSE" }
 readme = "README.md"
 requires-python = ">=3.10"

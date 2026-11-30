@@ -10,15 +10,10 @@ from .wildcards import resolve_text
 
 log = logging.getLogger("slarti-prompt")
 
-MAX_INSERTS = 10
+MAX_PARTS = 10
+MAX_GAP_INSERTS = 6
 SEPARATOR = "\n\n"
-
-# (combo id, field prefix, default count, tooltip position)
-INSERT_AREAS = (
-    ("inserts_before", "before", "0", "before part_1"),
-    ("inserts_middle", "middle", "1", "between part_1 and part_2"),
-    ("inserts_after", "after", "0", "after part_2"),
-)
+DEFAULT_PARTS = "1"
 
 EXAMPLE_FILE = "haircolor.txt"
 EXAMPLE_CONTENT = """# slarti-prompt example wildcard file.
@@ -65,19 +60,46 @@ def _wildcard_dir_signature() -> tuple:
     return tuple(sorted(sig))
 
 
-def _text_input(name: str, tooltip: str) -> io.String.Input:
-    return io.String.Input(name, multiline=True, default="", dynamic_prompts=False, tooltip=tooltip)
+def _text_input(name: str, tooltip: str, display_name: str | None = None) -> io.String.Input:
+    return io.String.Input(
+        name, display_name=display_name, multiline=True, default="", dynamic_prompts=False, tooltip=tooltip,
+    )
 
 
-def _insert_area(combo_id: str, prefix: str, default: str, where: str) -> io.DynamicCombo.Input:
-    def fields(count: int) -> list[io.Input]:
-        return [_text_input(f"{prefix}_{i}", f"Insert {i}, placed {where}.") for i in range(1, count + 1)]
+def _gap_fields(gap: int, count: int) -> list[io.Input]:
+    return [
+        _text_input(f"g{gap}_{k}", f"Extra insert {k} between part {gap} and part {gap + 1}.", "Insert")
+        for k in range(1, count + 1)
+    ]
 
+
+def _gap_input(gap: int) -> io.DynamicCombo.Input:
+    """How many extra inserts sit between part `gap` and part `gap + 1`. Default 0."""
     return io.DynamicCombo.Input(
-        combo_id,
-        options=[io.DynamicCombo.Option(str(n), fields(n)) for n in range(0, MAX_INSERTS + 1)],
-        tooltip=f"Number of insert fields {where}.",
-        extra_dict={"default": default},
+        f"gap_{gap}",
+        options=[io.DynamicCombo.Option(str(n), _gap_fields(gap, n)) for n in range(0, MAX_GAP_INSERTS + 1)],
+        tooltip=f"Extra inserts between part {gap} and part {gap + 1}. Default 0.",
+        extra_dict={"default": "0"},
+    )
+
+
+def _parts_fields(count: int) -> list[io.Input]:
+    """insert_top, part_1, [extra inserts], part_2, ..., part_n, insert_bottom."""
+    fields: list[io.Input] = [_text_input("insert_top", "Insert text, placed before part 1.", "Insert")]
+    for i in range(1, count + 1):
+        fields.append(_text_input(f"part_{i}", f"Part {i} of the prompt.", "Part"))
+        if i < count:
+            fields.append(_gap_input(i))
+    fields.append(_text_input("insert_bottom", "Insert text, placed after the last part.", "Insert"))
+    return fields
+
+
+def _parts_input() -> io.DynamicCombo.Input:
+    return io.DynamicCombo.Input(
+        "parts",
+        options=[io.DynamicCombo.Option(str(n), _parts_fields(n)) for n in range(1, MAX_PARTS + 1)],
+        tooltip="Number of parts. Each part except the last can get extra inserts below it.",
+        extra_dict={"default": DEFAULT_PARTS},
     )
 
 
@@ -85,37 +107,55 @@ def _wildcards_enabled(wildcards) -> bool:
     return wildcards in (True, "on", "true", "True")
 
 
-def _area_texts(area: dict | None, combo_id: str, prefix: str) -> list[tuple[str, str]]:
-    area = area or {}
+def _flatten(values: dict) -> dict:
+    """Nested DynamicCombo values may arrive as dicts; merge them into one flat mapping."""
+    flat: dict = {}
+    for key, value in values.items():
+        if isinstance(value, dict):
+            flat.update(_flatten(value))
+        else:
+            flat[key] = value
+    return flat
+
+
+def _as_int(value, low: int, high: int, default: int) -> int:
     try:
-        count = int(area.get(combo_id, 0))
+        return max(low, min(int(value), high))
     except (TypeError, ValueError):
-        count = 0
-    return [(f"{prefix}_{i}", area.get(f"{prefix}_{i}", "")) for i in range(1, count + 1)]
+        return default
 
 
-class SlartiPrompt(io.ComfyNode):
+def _ordered_fields(parts: dict | None) -> list[tuple[str, str]]:
+    """Returns (name, text) in prompt order: insert_top, part_1, [extra inserts], part_2, ..., insert_bottom."""
+    flat = _flatten(parts or {})
+    count = _as_int(flat.get("parts", DEFAULT_PARTS), 1, MAX_PARTS, int(DEFAULT_PARTS))
+    names: list[str] = ["insert_top"]
+    for i in range(1, count + 1):
+        names.append(f"part_{i}")
+        if i < count:
+            extra = _as_int(flat.get(f"gap_{i}", "0"), 0, MAX_GAP_INSERTS, 0)
+            names += [f"g{i}_{k}" for k in range(1, extra + 1)]
+    names.append("insert_bottom")
+    return [(name, flat.get(name, "")) for name in names]
+
+
+class SlartiMultiplePrompt(io.ComfyNode):
     @classmethod
     def define_schema(cls) -> io.Schema:
-        before, middle, after = (_insert_area(*a) for a in INSERT_AREAS)
         return io.Schema(
-            node_id="SlartiPrompt",
-            display_name="slarti-prompt",
+            node_id="SlartiMultiplePrompt",
+            display_name="slarti-multiple-prompt",
             category="slarti",
             description=(
-                "Builds a prompt from part_1 and part_2 plus up to 10 inserts before, between and after them. "
-                "Parts are joined with a blank line, empty parts are skipped. "
+                "Builds a prompt from parts with an insert above the first and below the last. Each part can get "
+                "extra inserts below it. Parts are joined with a blank line, empty fields are skipped. "
                 "Supports {a|b|c} choices and __name__ wildcard files."
             ),
             search_aliases=["prompt", "positive", "wildcard", "insert", "slarti"],
             inputs=[
-                before,
-                _text_input("part_1", "First part of the prompt."),
-                middle,
-                _text_input("part_2", "Second part of the prompt."),
-                after,
+                _parts_input(),
                 io.Boolean.Input(
-                    "wildcards", default=True, label_on="on", label_off="off",
+                    "wildcards", default=False, label_on="on", label_off="off",
                     tooltip="Resolve {a|b|c} choices and __name__ wildcard files. "
                             "When off, text passes through unchanged, the seed is hidden and frozen.",
                 ),
@@ -134,14 +174,8 @@ class SlartiPrompt(io.ComfyNode):
         return _wildcard_dir_signature() if _wildcards_enabled(wildcards) else ""
 
     @classmethod
-    def execute(cls, part_1: str, part_2: str, wildcards: bool = True, seed: int = 0,
-                inserts_before: dict | None = None, inserts_middle: dict | None = None,
-                inserts_after: dict | None = None) -> io.NodeOutput:
-        fields = _area_texts(inserts_before, "inserts_before", "before")
-        fields.append(("part_1", part_1))
-        fields += _area_texts(inserts_middle, "inserts_middle", "middle")
-        fields.append(("part_2", part_2))
-        fields += _area_texts(inserts_after, "inserts_after", "after")
+    def execute(cls, wildcards: bool = False, seed: int = 0, parts: dict | None = None) -> io.NodeOutput:
+        fields = _ordered_fields(parts)
 
         enabled = _wildcards_enabled(wildcards)
         seed = int(seed or 0) if enabled else 0

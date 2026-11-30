@@ -1,56 +1,60 @@
 # slarti-prompt
 
-A simple prompt builder node for ComfyUI.
+A small ComfyUI node pack for building prompts and adding LoRAs. It has three nodes:
 
-Write your prompt in two fixed parts, **part_1** and **part_2**, and add **inserts** in three places: before `part_1`, between the two parts and after `part_2` (0–10 inserts each). The node joins everything into one `STRING`. Swap small details such as glasses, hair color or clothing in the inserts without touching the rest of the prompt.
+| Node | What it does | Output |
+|---|---|---|
+| **slarti-multiple-prompt** | Builds a prompt from parts and inserts, with wildcards. | `positive` |
+| **slarti-prompt** | One plain text field. | `text_out` |
+| **slarti-lora-text** | Applies a LoRA to MODEL and CLIP and passes text through. Has a Bypass switch. | `MODEL`, `CLIP`, `text_out` |
 
-The output is a plain `STRING`, so it can go anywhere: **CLIP Text Encode**, an LLM / Grok prompt node, a text display, a filename and so on.
+![The three nodes together](docs/screenshots/overview.jpg)
 
 Built-in wildcards: `{option1|option2|option3}` choices and `__name__` wildcard files. No other custom node packs needed.
 
 ---
 
-## The node
+## slarti-multiple-prompt
 
-| Widget / input | Type | Description |
+Write your prompt in **parts**. There is an **insert** above the first part and one below the last. Choose how many parts you need (1–10). Each part except the last can get **extra inserts** below it: the `gap` dropdown under a part adds up to 6 more insert fields between that part and the next one, and it is 0 by default. The node joins everything into one `positive` output. Swap small details such as glasses, hair color or clothing in the inserts without touching the rest of the prompt.
+
+| Widget | Type | Description |
 |---|---|---|
-| `inserts_before` | dropdown `0`–`10` (default `0`) | Number of insert fields **before** `part_1`: `before_1` … `before_10`. |
-| `part_1` | STRING (multiline) | First part of the prompt. |
-| `inserts_middle` | dropdown `0`–`10` (default `1`) | Number of insert fields **between** `part_1` and `part_2`: `middle_1` … `middle_10`. |
-| `part_2` | STRING (multiline) | Second part of the prompt. |
-| `inserts_after` | dropdown `0`–`10` (default `0`) | Number of insert fields **after** `part_2`: `after_1` … `after_10`. |
-| `wildcards` | toggle `on` / `off` | Resolve wildcards. When `off`, the text is passed through unchanged and the seed is hidden and frozen. |
+| `parts` | dropdown `1`–`10` (default `1`) | Number of parts. It shows `insert_top`, `part_1` … `part_n` and `insert_bottom`. |
+| `gap` (under each part except the last) | dropdown `0`–`6` (default `0`) | Extra insert fields between that part and the next one. |
+| `wildcards` | toggle `on` / `off` (default `off`) | Resolve wildcards. When `off`, the text is passed through unchanged and the seed is hidden and frozen. |
 | `seed` | INT (only visible when `wildcards` is `on`) | Seed for the wildcard choices. Use *fixed* to keep a result, *randomize* for a new variant on every run. |
 
-| Output | Type | Description |
-|---|---|---|
-| `positive` | STRING | The assembled prompt. |
+Insert fields have a light blue background, so you can tell them apart from the part fields at a glance. The part fields are taller than the insert fields.
 
-Insert fields have a light blue background, so you can tell them apart from `part_1` and `part_2` at a glance.
-
-Every text field can take an optional link: drag a `STRING` connection onto the field and the field uses the linked text instead of what you typed.
+Every text field can take an optional link: drag a `STRING` connection onto the field and the field uses the linked text instead of what you typed. A linked insert collapses to zero height and is hidden, so the node does not grow when text comes in from outside. The `text_out` of **slarti-prompt** or **slarti-lora-text** can be linked this way.
 
 ### How the parts are joined
 
-Parts are joined in this order, separated by **a blank line**:
+Fields are joined in this order, separated by **a blank line**:
 
 ```
-before_1 … before_n
+insert_top
 part_1
-middle_1 … middle_n
+gap 1 inserts (only if the gap is above 0)
 part_2
-after_1 … after_n
+gap 2 inserts
+…
+part_n
+insert_bottom
 ```
 
 Empty fields are skipped, so you never get stray blank lines.
 
+With 3 parts and 1 extra insert between part 1 and part 2:
+
 ```
-before_1:  photorealistic
-part_1:    Portrait of a woman in a cafe
-middle_1:  wearing glasses
-middle_2:  blonde hair
-part_2:    soft window light, 85mm
-after_1:   film grain
+insert_top:        photorealistic
+part_1:            Portrait of a woman in a cafe
+gap 1, insert 1:   wearing glasses
+part_2:            soft window light, 85mm
+part_3:            warm tones
+insert_bottom:     film grain
 ```
 
 Output:
@@ -62,18 +66,20 @@ Portrait of a woman in a cafe
 
 wearing glasses
 
-blonde hair
-
 soft window light, 85mm
+
+warm tones
 
 film grain
 ```
+
+Changing the number of parts keeps the text you already typed. If you go from 3 parts down to 1 and back up to 3, parts 2 and 3 come back with their text while the workflow is open.
 
 ---
 
 ## Wildcards
 
-Wildcards work in **every** field (`part_1`, `part_2` and all inserts) and can be used as often as you like.
+Wildcards work in **every** field of **slarti-multiple-prompt** (all parts and all inserts) and can be used as often as you like.
 
 ### Choices: `{a|b|c}`
 
@@ -147,7 +153,7 @@ All choices depend on the `seed`:
 
 - **Same seed + same text = same result.** Set `control after generate` to *fixed* to keep a prompt you like.
 - Set it to *randomize* to get a new combination on every run.
-- Each field has its own random sequence. Editing `middle_2` does not change the choices in `part_1`.
+- Each field has its own random sequence. Editing `insert_bottom` does not change the choices in `part_1`.
 
 ### Braces without `|` stay as they are
 
@@ -165,7 +171,7 @@ To output `{`, `}` or `|` literally inside a choice, write `\{`, `\}` or `\|`.
 
 ### Turning wildcards off
 
-Set `wildcards` to **off** to pass every field through unchanged, braces and `__name__` included.
+`wildcards` is **off** by default. Set it to **on** to resolve choices and wildcard files. When it is off, every field passes through unchanged, braces and `__name__` included.
 
 When `wildcards` is `off`:
 
@@ -173,9 +179,47 @@ When `wildcards` is `off`:
 - *control after generate* is set to *fixed*, so **no new seed is ever generated**,
 - the node does not re-run on its own, and nothing downstream re-runs because of it.
 
-Use this when you want to keep working on the same image with exactly the same prompt. When you switch `wildcards` back `on`, the seed reappears with its previous *control after generate* mode (for example *randomize*).
+When you switch `wildcards` back `on`, the seed reappears with its previous *control after generate* mode (for example *randomize*).
 
-Changing the number of inserts keeps the text you already typed. If you go from 3 inserts down to 1 and back up to 3, inserts 2 and 3 come back with their text while the workflow is open.
+---
+
+## slarti-prompt
+
+A plain text field. Type your text in it, or link a `STRING` into it. The text goes out as `text_out`.
+
+| Widget / input | Type | Description |
+|---|---|---|
+| `text` | multiline text (can be linked) | The text. |
+
+| Output | Type | Description |
+|---|---|---|
+| `text_out` | STRING | The text. |
+
+Use it for pieces of text you reuse: connect its `text_out` to any text field of **slarti-multiple-prompt** or to the `text_in` of **slarti-lora-text**.
+
+---
+
+## slarti-lora-text
+
+Applies a LoRA to MODEL and CLIP and passes the text through.
+
+| Input / widget | Type | Description |
+|---|---|---|
+| `Bypass` (top row) | toggle `no` / `yes` | `no` = the LoRA is applied and the text is extended. `yes` = **Bypass**: MODEL, CLIP and text pass through unchanged, and the node is coloured like ComfyUI's standard bypass. |
+| `model`, `clip` | MODEL, CLIP (optional) | Model and CLIP to patch. |
+| `text_in` | STRING (optional input) | Text input from another node. |
+| `text_add` | multiline text | Text added to `text_in`, separated by a space. Independent of any LoRA trigger words. |
+| `lora_name` | dropdown | LoRA file from the `loras` folder. |
+| `strength_model`, `strength_clip` | FLOAT | LoRA strength for MODEL and CLIP. |
+
+| Output | Type | Description |
+|---|---|---|
+| `MODEL`, `CLIP` | MODEL, CLIP | The patched model and CLIP. |
+| `text_out` | STRING | `text_in` with `text_add` appended. |
+
+The LoRA file is loaded on each run.
+
+![Bypass on](docs/screenshots/lora-bypass.jpg)
 
 ---
 
@@ -192,7 +236,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/Slartibart23/slarti-prompt
 ```
 
-Restart ComfyUI. The node is under **slarti → slarti-prompt**, or search for `slarti-prompt`.
+Restart ComfyUI. The nodes are under **slarti**, or search for `slarti`.
 
 No extra Python dependencies.
 
