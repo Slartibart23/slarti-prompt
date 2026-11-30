@@ -13,9 +13,11 @@ const INSERT_TINT = "rgba(70, 130, 180, 0.30)";
 // Insert fields: insert_top, insert_bottom and the extra inserts g<gap>_<k>.
 const INSERT_FIELD = /\.(insert_(top|bottom)|g\d+_\d+)$/;
 const PART_FIELD = /\.part_\d+$/;
-// Part fields are generous; a connected insert collapses to 0 and is hidden.
+// Part fields are generous. A connected insert shrinks to a thin bar, so each
+// input dot keeps its own row and the inserts stay apart.
 const PART_HEIGHT = 110;
 const INSERT_HEIGHT = 36;
+const LINKED_INSERT_HEIGHT = 24;
 // The frontend adds 4 px spacing to each widget slot, so a field of height h needs a reserved height of h + 16.
 const DOM_LAYOUT_EXTRA = 16;
 const reservedHeight = (h) => (h > 0 ? h + DOM_LAYOUT_EXTRA : 0);
@@ -39,16 +41,27 @@ function linkedNames(node) {
 }
 
 // Sizes the text fields: parts get PART_HEIGHT, inserts INSERT_HEIGHT, and an
-// insert that is fed from a link collapses to 0 and is hidden.
+// insert that is fed from a link becomes a thin bar (LINKED_INSERT_HEIGHT).
+// Inserts are numbered "Insert 1", "Insert 2", ... from top to bottom.
+// Insert widgets in top-to-bottom order, mapped to their number (1, 2, 3, ...).
+function insertNumbers(node) {
+    const numbers = new Map();
+    for (const w of node.widgets ?? []) {
+        if (INSERT_FIELD.test(w?.name ?? "")) numbers.set(w.name, numbers.size + 1);
+    }
+    return numbers;
+}
+
 function sizeFields(node) {
     const linked = linkedNames(node);
+    const numbers = insertNumbers(node);
     let changed = false;
     for (const w of node.widgets ?? []) {
         const name = w?.name ?? "";
         const isInsert = INSERT_FIELD.test(name);
         if (!isInsert && !PART_FIELD.test(name)) continue;
-        const hide = isInsert && linked.has(name);
-        const height = hide ? 0 : isInsert ? INSERT_HEIGHT : PART_HEIGHT;
+        const isLinked = isInsert && linked.has(name);
+        const height = isLinked ? LINKED_INSERT_HEIGHT : isInsert ? INSERT_HEIGHT : PART_HEIGHT;
         if (w.__slartiHeight !== height) changed = true;
         w.__slartiHeight = height;
         if (!w.__slartiSized) {
@@ -63,13 +76,15 @@ function sizeFields(node) {
         }
         const el = w.element ?? w.inputEl;
         if (el?.style) {
-            el.style.display = hide ? "none" : "";
+            el.style.display = "";
             // Padding and the theme's min-height must not make the field taller than the layout reserves.
             el.style.boxSizing = "border-box";
             el.style.minHeight = `${height}px`;
             el.style.height = `${height}px`;
-            // Show a plain label instead of the widget name (which contains numbers and "parts.").
-            el.placeholder = isInsert ? "Insert" : "Part";
+            el.readOnly = isLinked;
+            // Plain labels instead of the widget name (which contains "parts." and gap numbers).
+            if (isInsert) el.placeholder = `Insert ${numbers.get(name)}`;
+            else el.placeholder = "Part";
         }
     }
     if (changed) {
@@ -83,6 +98,29 @@ function refreshFields(node) {
     hookCombos(node);
     colorInserts(node);
     sizeFields(node);
+}
+
+// ComfyUI hides the text field of a linked input and shows only the input dot.
+// Draw a labelled bar in the same row, so every linked insert is visible and separate.
+function drawLinkedInserts(node, ctx) {
+    const linked = linkedNames(node);
+    const numbers = insertNumbers(node);
+    for (const w of node.widgets ?? []) {
+        if (!INSERT_FIELD.test(w?.name ?? "") || !linked.has(w.name) || w.y == null) continue;
+        const x = 12;
+        const y = w.y + 10;
+        const width = node.size[0] - 24;
+        ctx.save();
+        ctx.fillStyle = "rgba(70, 130, 180, 0.30)";
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, LINKED_INSERT_HEIGHT, 4);
+        ctx.fill();
+        ctx.fillStyle = "#c8d4de";
+        ctx.font = "11px sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`Insert ${numbers.get(w.name)} (linked)`, x + 8, y + LINKED_INSERT_HEIGHT / 2);
+        ctx.restore();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -305,6 +343,13 @@ app.registerExtension({
             applyWildcardState(node);
             refreshFields(node);
         }, 0);
+
+        const onDrawForeground = node.onDrawForeground;
+        node.onDrawForeground = function (ctx, ...rest) {
+            const r = onDrawForeground?.call(this, ctx, ...rest);
+            drawLinkedInserts(this, ctx);
+            return r;
+        };
 
         const onConnectionsChange = node.onConnectionsChange;
         node.onConnectionsChange = function (...args) {

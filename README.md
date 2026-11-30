@@ -27,7 +27,7 @@ Write your prompt in **parts**. There is an **insert** above the first part and 
 
 Insert fields have a light blue background, so you can tell them apart from the part fields at a glance. The part fields are taller than the insert fields.
 
-Every text field can take an optional link: drag a `STRING` connection onto the field and the field uses the linked text instead of what you typed. A linked insert collapses to zero height and is hidden, so the node does not grow when text comes in from outside. The `text_out` of **slarti-prompt** or **slarti-lora-text** can be linked this way.
+Every text field can take an optional link: drag a `STRING` connection onto the field and the field uses the linked text instead of what you typed. A linked insert becomes a thin bar labelled `Insert N (linked)`, so each input dot keeps its own row and the inserts stay apart. The inserts are numbered `Insert 1`, `Insert 2`, … from top to bottom. The `text_out` of **slarti-prompt** or **slarti-lora-text** can be linked this way.
 
 ### How the parts are joined
 
