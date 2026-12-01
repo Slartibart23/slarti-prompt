@@ -100,6 +100,60 @@ function refreshFields(node) {
     sizeFields(node);
 }
 
+// Links into dynamic inputs (inserts inside a gap) are dropped when ComfyUI rebuilds the
+// dropdown children on load. The origin of every link is saved in the node properties and
+// reconnected once the inputs exist again. The list is used once per load.
+const LINKS_PROP = "slarti_links";
+
+function linkSources(node) {
+    const graph = node.graph;
+    const sources = [];
+    if (!graph?.links) return sources;
+    for (const input of node.inputs ?? []) {
+        if (input?.link == null) continue;
+        const link = typeof graph.links.get === "function" ? graph.links.get(input.link) : graph.links[input.link];
+        if (!link) continue;
+        sources.push({
+            name: input.name,
+            origin_id: link.origin_id ?? link.originId,
+            origin_slot: link.origin_slot ?? link.originSlot,
+        });
+    }
+    return sources;
+}
+
+// True when the input is really connected to this node (a stale link id is not enough).
+function linkedHere(node, idx) {
+    const id = node.inputs?.[idx]?.link;
+    if (id == null) return false;
+    const graph = node.graph;
+    const link = typeof graph?.links?.get === "function" ? graph.links.get(id) : graph?.links?.[id];
+    if (!link) return false;
+    return (link.target_id ?? link.targetId) == node.id && (link.target_slot ?? link.targetSlot) == idx;
+}
+
+// True when the entry is done. False when the input does not exist yet or the origin is missing.
+function tryRestoreLink(node, entry) {
+    const idx = (node.inputs ?? []).findIndex((i) => i?.name === entry.name);
+    if (idx < 0) return false;
+    if (linkedHere(node, idx)) return true;
+    const origin = node.graph?.getNodeById?.(entry.origin_id);
+    if (!origin?.outputs?.[entry.origin_slot]) return false;
+    origin.connect(entry.origin_slot, node, idx);
+    return linkedHere(node, idx);
+}
+
+// The dynamic inputs appear a few ticks after load, so retry for a short while.
+function restoreLinks(node, attempt = 0) {
+    const saved = node.properties?.[LINKS_PROP] ?? [];
+    if (!saved.length) return;
+    const pending = saved.filter((entry) => !tryRestoreLink(node, entry));
+    node.properties[LINKS_PROP] = pending;
+    if (pending.length && attempt < 6) {
+        setTimeout(() => restoreLinks(node, attempt + 1), 200 * (attempt + 1));
+    }
+}
+
 // ComfyUI hides the text field of a linked input and shows only the input dot.
 // Draw a labelled bar in the same row, so every linked insert is visible and separate.
 function drawLinkedInserts(node, ctx) {
@@ -334,11 +388,28 @@ app.registerExtension({
         node.onConfigure = function (...args) {
             const r = onConfigure?.apply(this, args);
             setTimeout(() => {
+                restoreLinks(node);
                 applyWildcardState(node);
                 refreshFields(node);
             }, 0);
             return r;
         };
+
+        // Runs after the whole graph is loaded, which is the last point where the links are still known.
+        const onAfterGraphConfigured = node.onAfterGraphConfigured;
+        node.onAfterGraphConfigured = function (...args) {
+            const r = onAfterGraphConfigured?.apply(this, args);
+            restoreLinks(this);
+            return r;
+        };
+
+        const onSerialize = node.onSerialize;
+        node.onSerialize = function (o) {
+            const r = onSerialize?.call(this, o);
+            o.properties = { ...(o.properties ?? {}), [LINKS_PROP]: linkSources(this) };
+            return r;
+        };
+
         setTimeout(() => {
             applyWildcardState(node);
             refreshFields(node);
