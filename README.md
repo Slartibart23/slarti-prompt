@@ -16,12 +16,12 @@ Built-in wildcards: `{option1|option2|option3}` choices and `__name__` wildcard 
 
 ## slarti-multiple-prompt
 
-Write your prompt in **parts**. There is an **insert** above the first part and one below the last. Choose how many parts you need (1–10). Each part except the last can get **extra inserts** below it: the `gap` dropdown under a part adds up to 6 more insert fields between that part and the next one, and it is 0 by default. The node joins everything into one `positive` output. Swap small details such as glasses, hair color or clothing in the inserts without touching the rest of the prompt.
+Write your prompt in **parts**. There is an **insert** above the first part and one below the last. Choose how many parts you need (1–10). Each part except the last can get **extra inserts** below it: the `gap` dropdown under a part adds up to 20 more insert fields between that part and the next one, and it is 0 by default. The node joins everything into one `positive` output. Swap small details such as glasses, hair color or clothing in the inserts without touching the rest of the prompt.
 
 | Widget | Type | Description |
 |---|---|---|
 | `parts` | dropdown `1`–`10` (default `1`) | Number of parts. It shows `insert_top`, `part_1` … `part_n` and `insert_bottom`. |
-| `gap` (under each part except the last) | dropdown `0`–`6` (default `0`) | Extra insert fields between that part and the next one. |
+| `gap` (under each part except the last) | dropdown `0`–`20` (default `0`) | Extra insert fields between that part and the next one. |
 | `wildcards` | toggle `on` / `off` (default `off`) | Resolve wildcards. When `off`, the text is passed through unchanged and the seed is hidden and frozen. |
 | `seed` | INT (only visible when `wildcards` is `on`) | Seed for the wildcard choices. Use *fixed* to keep a result, *randomize* for a new variant on every run. |
 

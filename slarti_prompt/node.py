@@ -11,7 +11,7 @@ from .wildcards import resolve_text
 log = logging.getLogger("slarti-prompt")
 
 MAX_PARTS = 10
-MAX_GAP_INSERTS = 6
+MAX_GAP_INSERTS = 20
 SEPARATOR = "\n\n"
 DEFAULT_PARTS = "1"
 
